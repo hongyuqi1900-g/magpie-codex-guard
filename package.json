@@ -1,6 +1,6 @@
 {
   "name": "magpie-codex-guard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Magpie plugin tailored for upstream GPT / Codex accounts: gently adapts third-party client prompts & tool descriptions toward Codex CLI, passes native Codex traffic untouched, probes real local Codex User-Agent, and provides a live diff & UA console.",
   "type": "module",
   "main": "./index.mjs",

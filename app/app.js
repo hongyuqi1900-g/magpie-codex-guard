@@ -1,4 +1,5 @@
-// Codex Guard Web Console — sandbox-safe, zero inline handlers, strictly relative URLs.
+// Codex Guard Web Console — sandbox-safe, zero inline handlers, strictly relative URLs
+// so all fetch & EventSource calls work cleanly behind Magpie's pageservice reverse proxy.
 
 (() => {
   const token = document.querySelector('meta[name="codex-guard-token"]')?.getAttribute("content") || ""
@@ -32,8 +33,10 @@
 
   const $ = (id) => document.getElementById(id)
 
+  // Always resolve relative to location.href (never leading "/") so sub-path reverse proxies work.
   function apiUrl(path, query = {}) {
-    const u = new URL(path, location.href)
+    const rel = String(path || "").replace(/^\/+/, "./")
+    const u = new URL(rel, location.href)
     if (token) u.searchParams.set("k", token)
     for (const [k, v] of Object.entries(query)) {
       if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v))
@@ -173,8 +176,8 @@
     $("kpi-tokens").textContent = fmtNum(s.tokens?.totalTokens || 0)
     $("kpi-cache").textContent = `缓存 ${fmtNum(s.tokens?.cacheReadTokens || 0)}`
 
-    const ver = s.pluginVersion ? ` · v${s.pluginVersion}` : ""
-    $("rule-count-label").textContent = `${s.activeRules}/${s.totalRules} 规则${ver}`
+    const ver = s.pluginVersion ? `v${s.pluginVersion} · ` : ""
+    $("rule-count-label").textContent = `${ver}已启用 ${s.activeRules} / ${s.totalRules} 条规则`
 
     const activeMode = !s.enabled ? "off" : (s.mode || "adapt")
     document.querySelectorAll(".mode-btn").forEach((b) => {
@@ -199,68 +202,98 @@
       return
     }
     el.innerHTML = state.traces.map((t) => {
-      const sel = t.id === state.selectedId ? " active" : ""
-      const dotCls = t.status === "error" ? "dot-err" : t.status === "in_flight" ? "dot-run" : t.changed ? "dot-mod" : "dot-ok"
-      const hitTag = t.routeAction === "passthrough-codex"
-        ? '<span class="pill pill-blue">原生 Codex</span>'
-        : t.routeAction === "skip-upstream"
-          ? '<span class="pill">非 GPT 跳过</span>'
-          : t.changed
-            ? `<span class="pill pill-green">${t.applied ? "已适配" : "预览"} ×${t.totalHits}</span>`
-            : '<span class="pill">未命中</span>'
+      const sel = t.id === state.selectedId ? " selected" : ""
+      let badge = '<span class="badge badge-ok">未命中</span>'
+      if (t.routeAction === "passthrough-codex") {
+        badge = '<span class="badge badge-dry">原生 Codex 直通</span>'
+      } else if (t.routeAction === "skip-upstream") {
+        badge = '<span class="badge">非 GPT 跳过</span>'
+      } else if (t.status === "error") {
+        badge = t.applied
+          ? `<span class="badge badge-mod">已适配 ×${t.totalHits} · 上游断开</span>`
+          : '<span class="badge badge-err">上游断开/失败</span>'
+      } else if (t.applied) {
+        badge = t.routeAction === "chat-pure"
+          ? `<span class="badge badge-pure">对话纯净 ×${t.totalHits}</span>`
+          : `<span class="badge badge-mod">已适配 ×${t.totalHits}</span>`
+      } else if (t.changed) {
+        badge = `<span class="badge badge-dry">模拟命中 ×${t.totalHits}</span>`
+      }
+
+      const latency = t.latencyMs != null ? `${t.latencyMs}ms` : ""
+      const preview = t.queryPreview || t.outputPreview || `${t.protocol} · ${actionLabel(t.routeAction)}`
       return `
-        <div class="trace-item${sel}" data-id="${esc(t.id)}">
-          <div class="trace-top">
-            <span class="trace-agent"><span class="status-dot ${dotCls}"></span>${esc(t.clientFamily || t.agent)}</span>
-            <span class="trace-time">${fmtTime(t.startedAt)}</span>
+        <button type="button" class="trace-item${sel}" data-id="${esc(t.id)}">
+          <div class="trace-row-top">
+            <span class="badge badge-agent">${esc(t.clientFamily || t.agent)}</span>
+            ${badge}
+            <span class="trace-time">${esc(fmtTime(t.startedAt))}</span>
           </div>
-          <div class="trace-mid">
-            <span class="trace-model truncate">${esc(t.model || "-")}</span>
-            ${hitTag}
+          <div class="trace-row-mid">
+            <span class="trace-model">${esc(t.model || "-")}</span>
+            <span class="trace-time">${esc(latency)}</span>
           </div>
-          <div class="trace-sub truncate">${esc(t.queryPreview || t.outputPreview || `${t.protocol} · ${actionLabel(t.routeAction)}`)}</div>
-        </div>
+          <div class="trace-query">${esc(preview)}</div>
+        </button>
       `
     }).join("")
   }
 
   function renderChunks(chunks) {
     return (chunks || []).map((c) => {
-      if (c.type === "del") return `<mark class="hl-del">${esc(c.text)}</mark>`
-      if (c.type === "add") return `<mark class="hl-add">${esc(c.text)}</mark>`
+      if (c.type === "del") return `<span class="hl-del">${esc(c.text)}</span>`
+      if (c.type === "add") return `<span class="hl-add">${esc(c.text)}</span>`
       return esc(c.text)
     }).join("")
   }
 
   function renderDiffHtml(diff, beforeText, afterText) {
     if (state.diffView === "before") {
-      return `<pre class="plain-code">${esc(beforeText || "")}</pre>`
+      return `<pre class="plain-pre">${esc(beforeText || "")}</pre>`
     }
     if (state.diffView === "after") {
-      return `<pre class="plain-code">${esc(afterText || "")}</pre>`
+      return `<pre class="plain-pre">${esc(afterText || "")}</pre>`
     }
-    const rows = (state.compactLines && diff?.compactRows) ? diff.compactRows : (diff?.rows || [])
-    if (!rows.length) return `<pre class="plain-code">${esc(afterText || beforeText || "")}</pre>`
+    if (!diff) return '<div class="empty-state">无差异数据</div>'
+    const rows = (state.compactLines && diff.compactRows) ? diff.compactRows : (diff.rows || [])
+    if (!rows.length) return `<pre class="plain-pre">${esc(afterText || beforeText || "")}</pre>`
 
     if (state.diffView === "unified") {
-      return `<div class="diff-table unified">${rows.map((r) => {
-        if (r.kind === "gap") return `<div class="diff-gap">… 折叠 ${r.skipped} 行未改动内容 …</div>`
-        if (r.kind === "eq") return `<div class="u-row eq"><span class="ln">${r.leftNo ?? ""}</span><span class="sig"> </span><span class="code">${renderChunks(r.left)}</span></div>`
-        if (r.kind === "del") return `<div class="u-row del"><span class="ln">${r.leftNo ?? ""}</span><span class="sig">-</span><span class="code">${renderChunks(r.left)}</span></div>`
-        if (r.kind === "add") return `<div class="u-row add"><span class="ln">${r.rightNo ?? ""}</span><span class="sig">+</span><span class="code">${renderChunks(r.right)}</span></div>`
-        return `<div class="u-row del"><span class="ln">${r.leftNo ?? ""}</span><span class="sig">-</span><span class="code">${renderChunks(r.left)}</span></div>` +
-          `<div class="u-row add"><span class="ln">${r.rightNo ?? ""}</span><span class="sig">+</span><span class="code">${renderChunks(r.right)}</span></div>`
-      }).join("")}</div>`
+      const body = rows.map((r) => {
+        if (r.kind === "gap") return `<tr class="row-gap"><td colspan="2">⋯ 折叠 ${r.skipped} 行未修改内容 ⋯</td></tr>`
+        if (r.kind === "eq") return `<tr><td class="ln">${r.leftNo ?? ""}</td><td>${renderChunks(r.left)}</td></tr>`
+        let html = ""
+        if (r.left?.length) html += `<tr class="u-del"><td class="ln">-${r.leftNo ?? ""}</td><td>${renderChunks(r.left)}</td></tr>`
+        if (r.right?.length) html += `<tr class="u-add"><td class="ln">+${r.rightNo ?? ""}</td><td>${renderChunks(r.right)}</td></tr>`
+        return html
+      }).join("")
+      return `<table class="diff-table"><thead><tr><th style="width:52px">行号</th><th>统一对比（红删 / 绿增）</th></tr></thead><tbody>${body}</tbody></table>`
     }
 
-    return `<div class="diff-table split">${rows.map((r) => {
-      if (r.kind === "gap") return `<div class="diff-gap">… 折叠 ${r.skipped} 行未改动内容 …</div>`
+    const body = rows.map((r) => {
+      if (r.kind === "gap") return `<tr class="row-gap"><td colspan="4">⋯ 折叠 ${r.skipped} 行未修改内容 ⋯</td></tr>`
       return `
-        <div class="s-row ${r.kind}">
-          <div class="s-cell left"><span class="ln">${r.leftNo ?? ""}</span><span class="code">${renderChunks(r.left)}</span></div>
-          <div class="s-cell right"><span class="ln">${r.rightNo ?? ""}</span><span class="code">${renderChunks(r.right)}</span></div>
-        </div>`
-    }).join("")}</div>`
+        <tr class="row-${r.kind}">
+          <td class="ln">${r.leftNo ?? ""}</td>
+          <td class="left-cell">${renderChunks(r.left)}</td>
+          <td class="ln">${r.rightNo ?? ""}</td>
+          <td class="right-cell">${renderChunks(r.right)}</td>
+        </tr>
+      `
+    }).join("")
+    return `
+      <table class="diff-table">
+        <thead>
+          <tr>
+            <th style="width:42px">#</th>
+            <th>入站原文 (第三方客户端)</th>
+            <th style="width:42px">#</th>
+            <th>Codex 适配后提示词</th>
+          </tr>
+        </thead>
+        <tbody>${body}</tbody>
+      </table>
+    `
   }
 
   function renderDetail() {
@@ -289,51 +322,58 @@
     ].filter(Boolean)
     $("det-meta").innerHTML = meta.map((x) => `<span>${esc(x)}</span>`).join("")
 
-    // Segments diff
     const segs = (t.segments || []).filter((s) => !state.onlyChanged || s.changed)
     $("subview-diff").innerHTML = segs.length
       ? segs.map((s) => `
           <div class="seg-card">
             <div class="seg-head">
-              <strong>${esc(s.label)}</strong>
-              <span class="badge">${esc(s.scope)}</span>
-              <span class="muted">${s.changed ? `改动 ×${s.hitCount} (${s.beforeChars} → ${s.afterChars} 字)` : `未改动 (${s.beforeChars} 字)`}</span>
+              <div class="seg-head-left">
+                <strong>${esc(s.label)}</strong>
+                <span class="badge">${esc(s.scope)}</span>
+              </div>
+              <div class="seg-head-right">
+                ${s.changed ? `改动 ×${s.hitCount} (${s.beforeChars} → ${s.afterChars} 字)` : `未改动 (${s.beforeChars} 字)`}
+              </div>
             </div>
             ${renderDiffHtml(s.diff, s.before, s.after)}
           </div>
         `).join("")
       : '<div class="empty-state">当前过滤条件下没有可展示的文本段。</div>'
 
-    // Rule hits
     const hits = t.ruleHits || []
     $("subview-hits").innerHTML = hits.length
       ? hits.map((h) => `
           <div class="hit-card">
-            <div class="hit-top">
+            <div class="hit-head">
               <strong>${esc(h.ruleName)}</strong>
-              <span class="badge">${esc(h.group)}</span>
-              <span class="pill pill-green">×${h.count}</span>
+              <div>
+                <span class="badge">${esc(h.group)}</span>
+                <span class="badge badge-mod">×${h.count}</span>
+              </div>
             </div>
-            <div class="hit-samples">
-              ${(h.samples || []).map((sm) => `<div class="sample-line"><span class="hl-del">${esc(sm.from)}</span> → <span class="hl-add">${esc(sm.to || "(已删除)")}</span></div>`).join("")}
-            </div>
+            ${(h.samples || []).map((sm) => `
+              <div class="sample-pair">
+                <span class="sample-from">${esc(sm.from)}</span>
+                <span class="rule-arrow">→</span>
+                <span class="sample-to">${esc(sm.to || "(已删除)")}</span>
+              </div>
+            `).join("")}
           </div>
         `).join("")
       : '<div class="empty-state">该请求未命中任何替换规则。</div>'
 
-    // Output & metadata
     const outParts = []
     if (t.toolNames?.length) {
-      outParts.push(`<div class="seg-card"><div class="seg-head"><strong>声明工具 (${t.toolNames.length})</strong></div><div class="plain-code">${esc(t.toolNames.join(", "))}</div></div>`)
+      outParts.push(`<div class="out-card"><div class="hit-head"><strong>声明工具 (${t.toolNames.length})</strong></div><pre class="out-pre">${esc(t.toolNames.join(", "))}</pre></div>`)
     }
     if (t.output?.error) {
-      outParts.push(`<div class="seg-card"><div class="seg-head"><strong>上游错误</strong></div><pre class="plain-code">${esc(t.output.error)}</pre></div>`)
+      outParts.push(`<div class="out-card"><div class="hit-head"><strong>上游错误</strong></div><pre class="out-pre">${esc(t.output.error)}</pre></div>`)
     }
     if (t.output?.thinking) {
-      outParts.push(`<div class="seg-card"><div class="seg-head"><strong>Thinking</strong></div><pre class="plain-code">${esc(t.output.thinking)}</pre></div>`)
+      outParts.push(`<div class="out-card"><div class="hit-head"><strong>Thinking</strong></div><pre class="out-pre">${esc(t.output.thinking)}</pre></div>`)
     }
     if (t.output?.text) {
-      outParts.push(`<div class="seg-card"><div class="seg-head"><strong>Assistant 输出</strong></div><pre class="plain-code">${esc(t.output.text)}</pre></div>`)
+      outParts.push(`<div class="out-card"><div class="hit-head"><strong>Assistant 输出</strong></div><pre class="out-pre">${esc(t.output.text)}</pre></div>`)
     }
     $("subview-output").innerHTML = outParts.join("") || '<div class="empty-state">暂无上游输出或元数据。</div>'
   }
@@ -341,7 +381,7 @@
   async function selectTrace(id) {
     state.selectedId = id
     renderTraces()
-    const data = await apiGet(`/api/traces/${encodeURIComponent(id)}`)
+    const data = await apiGet(`./api/traces/${encodeURIComponent(id)}`)
     if (!data?.trace) return
     state.selectedTrace = data.trace
     renderDetail()
@@ -364,12 +404,12 @@
 
     const totalEnabled = (cfg.rules || []).filter((r) => r.enabled !== false).length
     const navItems = [
-      `<button type="button" class="group-nav-item${state.activeGroup === "all" ? " active" : ""}" data-group="all"><span>全部规则</span><span class="badge">${totalEnabled}/${cfg.rules.length}</span></button>`,
+      `<button type="button" class="group-nav-item${state.activeGroup === "all" ? " active" : ""}" data-group="all"><span class="group-nav-name">全部规则</span><span class="group-nav-count">${totalEnabled}/${cfg.rules.length}</span></button>`,
     ]
     for (const g of state.groups || []) {
       const c = counts.get(g.id) || { enabled: 0, total: 0 }
       navItems.push(
-        `<button type="button" class="group-nav-item${state.activeGroup === g.id ? " active" : ""}" data-group="${esc(g.id)}"><span class="truncate">${esc(g.zh || g.label)}</span><span class="badge">${c.enabled}/${c.total}</span></button>`
+        `<button type="button" class="group-nav-item${state.activeGroup === g.id ? " active" : ""}" data-group="${esc(g.id)}"><span class="group-nav-name">${esc(g.zh || g.label)}</span><span class="group-nav-count">${c.enabled}/${c.total}</span></button>`
       )
     }
     $("group-nav-list").innerHTML = navItems.join("")
@@ -387,19 +427,24 @@
 
     $("rules-list-container").innerHTML = visible.length
       ? visible.map((r) => `
-          <div class="rule-row${r.enabled === false ? " disabled" : ""}" data-id="${esc(r.id)}">
-            <div class="rule-row-main">
-              <div class="rule-row-head">
-                <label class="switch">
-                  <input type="checkbox" class="rule-toggle" data-id="${esc(r.id)}" ${r.enabled !== false ? "checked" : ""}>
-                  <span>${esc(r.name)}</span>
-                </label>
+          <div class="rule-card${r.enabled === false ? " disabled" : ""}" data-id="${esc(r.id)}">
+            <label class="switch">
+              <input type="checkbox" class="rule-toggle" data-id="${esc(r.id)}" ${r.enabled !== false ? "checked" : ""}>
+              <span class="slider"></span>
+            </label>
+            <div class="rule-body">
+              <div class="rule-head-line">
+                <span class="rule-name">${esc(r.name)}</span>
                 <span class="badge">${esc(r.mode)}</span>
                 <span class="badge">${esc((r.scopes || []).join(","))}</span>
               </div>
-              <div class="rule-pat mono"><span class="hl-del">${esc(r.pattern)}</span> → <span class="hl-add">${esc(r.replacement || "(删除)")}</span></div>
+              <div class="rule-transform">
+                <span class="rule-from">${esc(r.pattern)}</span>
+                <span class="rule-arrow">→</span>
+                <span class="rule-to">${esc(r.replacement || "(删除)")}</span>
+              </div>
             </div>
-            <div class="rule-row-actions">
+            <div class="rule-ops">
               <button type="button" class="btn btn-ghost btn-xs rule-edit" data-id="${esc(r.id)}">编辑</button>
               <button type="button" class="btn btn-ghost btn-xs rule-del" data-id="${esc(r.id)}">删除</button>
             </div>
@@ -407,13 +452,12 @@
         `).join("")
       : '<div class="empty-state">该分组下没有匹配的规则。</div>'
 
-    // Populate modal group select
     $("rf-group").innerHTML = (state.groups || []).map((g) => `<option value="${esc(g.id)}">${esc(g.zh || g.label)}</option>`).join("")
   }
 
   async function saveConfigPatch(patch, toastMsg = "配置已保存") {
     const next = { ...state.config, ...patch }
-    const data = await apiPost("/api/rules", next)
+    const data = await apiPost("./api/rules", next)
     if (!data?.config) return
     state.config = data.config
     renderRules()
@@ -441,7 +485,7 @@
 
     const sn = u.sniffer || {}
     $("sniffer-badge").textContent = sn.running ? `运行中 :${sn.port}` : "未启动"
-    $("sniffer-badge").className = sn.running ? "badge pill-green" : "badge"
+    $("sniffer-badge").className = sn.running ? "badge badge-mod" : "badge"
     $("btn-sniffer-start").classList.toggle("hidden", Boolean(sn.running))
     $("btn-sniffer-stop").classList.toggle("hidden", !sn.running)
     if (sn.port) $("sniffer-port").value = String(sn.port)
@@ -467,7 +511,7 @@
             <span>
               <span class="badge">${esc(r.clientKind)}</span>
               <span class="muted">${esc(r.method)} ${esc(r.path)}</span>
-              ${r.rewritten ? '<span class="pill pill-green">已改写为 Codex UA</span>' : ""}
+              ${r.rewritten ? '<span class="badge badge-mod">已改写为 Codex UA</span>' : ""}
             </span>
             <span class="muted">${fmtTime(r.ts)}</span>
           </div>
@@ -480,7 +524,7 @@
   }
 
   async function refreshUA(force = false) {
-    const data = await apiGet("/api/ua", force ? { refresh: "1" } : {})
+    const data = await apiGet("./api/ua", force ? { refresh: "1" } : {})
     if (!data) return
     state.uaState = data
     renderUA()
@@ -488,7 +532,7 @@
 
   // ── Data Refresh & SSE ──────────────────────────────────────────────────────
   async function refreshSummary() {
-    const s = await apiGet("/api/summary")
+    const s = await apiGet("./api/summary")
     if (s) {
       state.summary = s
       renderSummary()
@@ -496,7 +540,7 @@
   }
 
   async function refreshTraces() {
-    const data = await apiGet("/api/traces", {
+    const data = await apiGet("./api/traces", {
       limit: 120,
       agent: state.filters.agent,
       modifiedOnly: state.filters.modifiedOnly ? "1" : "",
@@ -505,11 +549,14 @@
     if (data?.traces) {
       state.traces = data.traces
       renderTraces()
+      if (!state.selectedId && state.traces.length) {
+        selectTrace(state.traces[0].id)
+      }
     }
   }
 
   async function refreshRules() {
-    const data = await apiGet("/api/rules")
+    const data = await apiGet("./api/rules")
     if (data?.config) {
       state.config = data.config
       state.groups = data.groups || []
@@ -518,13 +565,13 @@
   }
 
   function connectSSE() {
-    const es = new EventSource(apiUrl("/api/stream"))
+    const es = new EventSource(apiUrl("./api/stream"))
     es.addEventListener("hello", () => {
       $("sse-dot").className = "sse-dot live"
       $("sse-label").textContent = "已连接"
     })
     es.onerror = () => {
-      $("sse-dot").className = "sse-dot"
+      $("sse-dot").className = "sse-dot err"
       $("sse-label").textContent = "重连中"
     }
     es.addEventListener("trace:start", () => {
@@ -600,7 +647,7 @@
     const text = $("bench-input").value
     const scope = $("bench-scope").value
     const agent = $("bench-agent").value
-    const res = await apiPost("/api/test", { text, scope, agent })
+    const res = await apiPost("./api/test", { text, scope, agent })
     if (!res) return
     state.lastBenchAfter = res.after || ""
     $("btn-copy-bench").classList.toggle("hidden", !res.changed)
@@ -684,7 +731,7 @@
 
   $("btn-clear-traces").addEventListener("click", async (e) => {
     if (!armConfirm(e.currentTarget, "再次点击确认清空")) return
-    await apiPost("/api/traces/clear")
+    await apiPost("./api/traces/clear")
     showToast("已清空监控日志")
   })
 
@@ -695,7 +742,6 @@
     if (state.selectedTrace) copyText(JSON.stringify(state.selectedTrace, null, 2), "已复制原始 JSON")
   })
 
-  // Rules interactions
   $("group-nav-list").addEventListener("click", (e) => {
     const btn = e.target.closest(".group-nav-item")
     if (!btn) return
@@ -715,7 +761,7 @@
 
   $("btn-reset-rules").addEventListener("click", async (e) => {
     if (!armConfirm(e.currentTarget, "再次点击恢复默认")) return
-    const data = await apiPost("/api/rules/reset")
+    const data = await apiPost("./api/rules/reset")
     if (data?.config) {
       state.config = data.config
       renderRules()
@@ -792,7 +838,6 @@
     }
   })
 
-  // UA interactions
   $("btn-refresh-probe").addEventListener("click", async () => {
     await refreshUA(true)
     showToast("已重新探测本机 Codex 环境")
@@ -802,7 +847,7 @@
   })
   $("btn-sniffer-start").addEventListener("click", async () => {
     try {
-      const data = await apiPost("/api/ua/sniffer", {
+      const data = await apiPost("./api/ua/sniffer", {
         action: "start",
         port: Number($("sniffer-port").value) || 3500,
         upstream: $("sniffer-upstream").value.trim() || "http://127.0.0.1:3425",
@@ -818,26 +863,25 @@
     }
   })
   $("btn-sniffer-stop").addEventListener("click", async () => {
-    await apiPost("/api/ua/sniffer", { action: "stop" })
+    await apiPost("./api/ua/sniffer", { action: "stop" })
     await refreshUA(false)
     await refreshSummary()
     showToast("UA 采集代理已停止")
   })
   $("sniffer-mode").addEventListener("change", async (e) => {
     if (!state.uaState?.sniffer?.running) return
-    await apiPost("/api/ua/sniffer", { action: "mode", rewriteMode: e.target.value })
+    await apiPost("./api/ua/sniffer", { action: "mode", rewriteMode: e.target.value })
     await refreshUA(false)
     showToast("已更新代理 UA 策略")
   })
   $("btn-clear-ua").addEventListener("click", async (e) => {
-    if (!armConfirm(e.currentTarget, "再次点击清空")) return
-    await apiPost("/api/ua/clear")
+    if (!armConfirm(e.currentTarget, "再次点击确认清空")) return
+    await apiPost("./api/ua/clear")
     await refreshUA(false)
     await refreshSummary()
     showToast("已清空 UA 采集记录")
   })
 
-  // Bench interactions
   $("btn-run-bench").addEventListener("click", runBench)
   $("btn-copy-bench").addEventListener("click", () => copyText(state.lastBenchAfter, "已复制适配后文本"))
   document.querySelectorAll("[data-sample]").forEach((btn) => {

@@ -1,0 +1,81 @@
+{
+  "name": "magpie-codex-guard",
+  "version": "0.1.0",
+  "description": "Magpie plugin tailored for upstream GPT / Codex accounts: gently adapts third-party client prompts & tool descriptions toward Codex CLI, passes native Codex traffic untouched, probes real local Codex User-Agent, and provides a live diff & UA console.",
+  "type": "module",
+  "main": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "hooks.mjs",
+    "middleware.js",
+    "service.mjs",
+    "lib",
+    "page",
+    "app",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "magpie-page",
+    "codex",
+    "gpt",
+    "prompt-guard",
+    "user-agent",
+    "diff"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hongyuqi1900-g/magpie-codex-guard.git"
+  },
+  "homepage": "https://github.com/hongyuqi1900-g/magpie-codex-guard",
+  "scripts": {
+    "start": "node service.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "magpie": {
+    "name": "Codex Guard",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iIzBkMTExNyIvPjxwYXRoIGQ9Ik0yMCAyMmwxMCAxMC0xMCAxMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMTBhMzdmIiBzdHJva2Utd2lkdGg9IjQuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PGxpbmUgeDE9IjM0IiB5MT0iNDIiIHgyPSI0NiIgeTI9IjQyIiBzdHJva2U9IiMzOGJkZjgiIHN0cm9rZS13aWR0aD0iNC41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48L3N2Zz4=",
+    "summary": {
+      "zh": "专用于上游 GPT / Codex 账号的提示词适配与 UA 采集控制台：原生 Codex 直通不改写，将 Claude Code、Antigravity、Cursor、OpenCode 等第三方工具提示词与工具描述温和对齐为 Codex CLI 风格，支持本机真实 Codex UA 探测与可选透明 UA 采集代理。",
+      "en": "Upstream GPT / Codex prompt adapter & UA collector for Magpie: passes native Codex traffic untouched, gently adapts third-party client prompts & tool descriptions toward Codex CLI, probes local real Codex User-Agent, and offers an optional loopback UA sniffer."
+    },
+    "hooks": "./hooks.mjs",
+    "middleware": "./middleware.js",
+    "page": {
+      "title": "Codex Guard",
+      "titles": {
+        "zh": "Codex 提示词适配",
+        "zh-TW": "Codex 提示詞適配"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "keepAlive": true,
+      "service": {
+        "port": 3499,
+        "option": "port"
+      }
+    },
+    "options": {
+      "port": 3499,
+      "gatewayTimeoutMs": 2000,
+      "scrubToolDescriptions": true,
+      "adaptOnProviderFallback": true,
+      "targetProviders": [
+        "codex",
+        "openai"
+      ],
+      "extraToolReplace": {},
+      "uaSnifferPort": 0,
+      "uaSnifferUpstream": "http://127.0.0.1:3425",
+      "uaSnifferRewriteMode": "observe",
+      "blockUpstream": false
+    },
+    "permissions": []
+  }
+}

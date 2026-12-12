@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex 提示词适配 · Codex Guard</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <!-- ── Unified Header ──────────────────────────────────────────────────── -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 7l5 5-5 5"/>
+            <line x1="12" y1="17" x2="19" y2="17"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">Codex 提示词适配</span>
+          <span class="status-pill" id="sse-pill">
+            <span class="sse-dot" id="sse-dot"></span>
+            <span id="sse-label">连接中</span>
+          </span>
+          <span class="meta-chip" id="rule-count-label">规则加载中</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button type="button" class="nav-tab active" data-tab="monitor">实时监控</button>
+        <button type="button" class="nav-tab" data-tab="rules">规则管理</button>
+        <button type="button" class="nav-tab" data-tab="ua">UA 采集与透传</button>
+        <button type="button" class="nav-tab" data-tab="bench">在线试扫</button>
+      </nav>
+
+      <div class="mode-switch" role="group" aria-label="运行模式">
+        <button type="button" class="mode-btn" data-mode="adapt" title="默认温和模式：原生 Codex 直通不改写，其余第三方客户端提示词对齐为 Codex CLI">Codex 适配</button>
+        <button type="button" class="mode-btn" data-mode="adapt-pure" title="编程客户端温和适配为 Codex，对话 App (Kelivo/Cherry) 剥离外部 system">对话纯净</button>
+        <button type="button" class="mode-btn" data-mode="dry-run" title="仅预览记录 Diff，原样放行请求">仅监控</button>
+        <button type="button" class="mode-btn" data-mode="off" title="暂停处理，仅记录流量">暂停</button>
+      </div>
+    </header>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <!-- ── TAB 1: REALTIME MONITOR ─────────────────────────────────────────── -->
+    <section id="view-monitor" class="view active">
+      <div class="metrics-bar">
+        <div class="metric">
+          <span class="metric-k">总请求</span>
+          <strong class="metric-v" id="kpi-total">0</strong>
+          <span class="metric-sub" id="kpi-inflight">进行中 0</span>
+        </div>
+        <div class="metric-div"></div>
+        <div class="metric">
+          <span class="metric-k">已适配</span>
+          <strong class="metric-v c-green" id="kpi-modified">0</strong>
+          <span class="metric-sub" id="kpi-rate">0%</span>
+        </div>
+        <div class="metric-div"></div>
+        <div class="metric">
+          <span class="metric-k">原生 Codex 直通</span>
+          <strong class="metric-v c-blue" id="kpi-codex-pass">0</strong>
+          <span class="metric-sub" id="kpi-hits-sub">累计替换 0</span>
+        </div>
+        <div class="metric-div"></div>
+        <div class="metric">
+          <span class="metric-k">已采集 UA</span>
+          <strong class="metric-v c-amber" id="kpi-ua-count">0</strong>
+          <span class="metric-sub" id="kpi-sniffer-status">嗅探未启动</span>
+        </div>
+        <div class="metric-div"></div>
+        <div class="metric">
+          <span class="metric-k">累计 Token</span>
+          <strong class="metric-v c-blue" id="kpi-tokens">0</strong>
+          <span class="metric-sub" id="kpi-cache">缓存 0</span>
+        </div>
+      </div>
+
+      <div class="monitor-grid">
+        <aside class="trace-pane">
+          <div class="pane-toolbar">
+            <input type="search" id="filter-q" class="input full" placeholder="搜索模型、客户端、规则…">
+            <div class="toolbar-row">
+              <select id="filter-agent" class="select flex-1">
+                <option value="">全部客户端</option>
+              </select>
+              <label class="check-label">
+                <input type="checkbox" id="filter-modified">
+                <span>仅看改写</span>
+              </label>
+              <button type="button" id="btn-clear-traces" class="btn btn-ghost btn-sm">清空</button>
+            </div>
+          </div>
+          <div id="trace-list" class="trace-list">
+            <div class="empty-state">等待客户端请求进入 Magpie 网关…<br><span class="muted">默认仅对 GPT / Codex 目标模型生效，原生 Codex 自动零改动直通。</span></div>
+          </div>
+        </aside>
+
+        <main class="detail-pane">
+          <div id="detail-empty" class="empty-state large">
+            <div class="empty-title">选择左侧任意一条请求</div>
+            <div class="empty-desc">对照查看第三方工具「入站原文」与「Codex 适配后提示词」的逐词高亮 Diff、命中规则与上游输出。</div>
+          </div>
+
+          <div id="detail-content" class="detail-content hidden">
+            <div class="detail-header">
+              <div class="detail-header-top">
+                <div class="detail-title-row">
+                  <span class="badge badge-agent" id="det-agent">-</span>
+                  <span class="det-model" id="det-model">-</span>
+                  <span class="badge" id="det-proto">-</span>
+                  <span class="badge" id="det-status">-</span>
+                  <span class="badge" id="det-mode">-</span>
+                </div>
+                <div class="detail-export-actions">
+                  <button type="button" id="btn-copy-ai" class="btn btn-primary btn-xs">复制 AI 审计报告</button>
+                  <button type="button" id="btn-copy-json" class="btn btn-ghost btn-xs">复制 JSON</button>
+                </div>
+              </div>
+              <div class="detail-meta-row" id="det-meta"></div>
+            </div>
+
+            <div class="subtabs-bar">
+              <div class="subtabs">
+                <button type="button" class="subtab active" data-subtab="diff">提示词对照</button>
+                <button type="button" class="subtab" data-subtab="hits">命中明细 <span class="pill" id="det-hits-pill">0</span></button>
+                <button type="button" class="subtab" data-subtab="output">输出与元数据</button>
+              </div>
+              <div class="diff-controls" id="diff-controls">
+                <label class="check-label">
+                  <input type="checkbox" id="toggle-only-changed">
+                  <span>只看改动段</span>
+                </label>
+                <label class="check-label">
+                  <input type="checkbox" id="toggle-compact-lines" checked>
+                  <span>折叠未改行</span>
+                </label>
+                <div class="seg-mini">
+                  <button type="button" class="seg-btn active" data-diffview="split">并排对照</button>
+                  <button type="button" class="seg-btn" data-diffview="unified">统一 Diff</button>
+                  <button type="button" class="seg-btn" data-diffview="before">仅看原文</button>
+                  <button type="button" class="seg-btn" data-diffview="after">仅看适配后</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="subview-diff" class="subview active"></div>
+            <div id="subview-hits" class="subview"></div>
+            <div id="subview-output" class="subview"></div>
+          </div>
+        </main>
+      </div>
+    </section>
+
+    <!-- ── TAB 2: RULES STUDIO ─────────────────────────────────────────────── -->
+    <section id="view-rules" class="view">
+      <div class="rules-layout">
+        <aside class="rules-sidebar">
+          <div class="allowlist-box">
+            <div class="allowlist-head">
+              <span class="sidebar-title">上游 GPT / Codex 目标匹配</span>
+              <span class="badge badge-pure">原生 Codex 直通</span>
+            </div>
+            <div class="allowlist-desc">每行或逗号分隔模型通配符（仅匹配这些目标模型才在 hooks 阶段适配，填入 <code>*</code> 表示全部）：</div>
+            <textarea id="target-models-input" class="textarea mono" rows="3" placeholder="codex/*, openai/*, gpt-*, o1*, o3*, o4*"></textarea>
+            <div class="toolbar-row" style="margin-top:8px;">
+              <label class="check-label flex-1">
+                <input type="checkbox" id="toggle-passthrough-codex" checked>
+                <span>原生 Codex 零改动直通</span>
+              </label>
+              <button type="button" id="btn-save-targets" class="btn btn-primary btn-xs">保存</button>
+            </div>
+          </div>
+          <div class="sidebar-head">
+            <span class="sidebar-title">客户端分组</span>
+            <button type="button" id="btn-reset-rules" class="btn btn-ghost btn-xs">恢复默认</button>
+          </div>
+          <div id="group-nav-list" class="group-nav-list"></div>
+          <div class="sidebar-foot">
+            <div class="foot-tip">
+              规则保存在 <code>/config/magpie/codex-guard/rules.json</code>。<br><br>
+              <code>middleware.js</code> 默认在 <code>onProvider</code> 阶段对 <code>codex</code>/<code>openai</code> 上游同步清洗工具描述，并为路由组兜底适配。
+            </div>
+          </div>
+        </aside>
+
+        <main class="rules-main">
+          <div class="rules-main-head">
+            <div class="rules-main-title-wrap">
+              <h2 id="active-group-title" class="rules-main-title">全部客户端规则</h2>
+              <span id="active-group-badge" class="badge">0 / 0</span>
+            </div>
+            <div class="rules-main-actions">
+              <input type="search" id="rules-search" class="input search-wide" placeholder="搜索规则名、关键词、正则…">
+              <button type="button" id="btn-group-enable-all" class="btn btn-ghost btn-sm">本组全开</button>
+              <button type="button" id="btn-group-disable-all" class="btn btn-ghost btn-sm">本组全关</button>
+              <button type="button" id="btn-new-rule" class="btn btn-primary btn-sm">+ 新建规则</button>
+            </div>
+          </div>
+
+          <div id="rules-list-container" class="rules-list-scroll"></div>
+        </main>
+      </div>
+    </section>
+
+    <!-- ── TAB 3: REAL UA COLLECTOR & PROBE ────────────────────────────────── -->
+    <section id="view-ua" class="view">
+      <div class="ua-scroll">
+        <div class="ua-banner" id="ua-boundary-note">
+          <strong>Magpie 插件 UA 边界说明：</strong>
+          Magpie 的 <code>hooks.mjs</code> 与 <code>middleware.js</code> 仅处理 JSON 请求体，无法直接读取或改写入站/出站 HTTP <code>User-Agent</code> 头。
+          走 Magpie 内置 <code>codex/*</code> 账号池时，Magpie 核心已自动伪装最新 Codex CLI / Desktop UA；
+          如需<strong>采集客户端真实请求的原始 UA</strong>或为第三方 Key+URL GPT 中转站覆盖 UA，可使用下方「本机真实 Codex UA 探测」与「可选透明 UA 采集代理」。
+        </div>
+
+        <div class="ua-grid">
+          <div class="ua-card">
+            <div class="ua-card-head">
+              <h3>本机真实 Codex UA 探测</h3>
+              <button type="button" id="btn-refresh-probe" class="btn btn-ghost btn-xs">重新探测</button>
+            </div>
+            <div id="ua-probe-info" class="ua-kv">探测中…</div>
+            <div class="ua-snippet-wrap">
+              <div class="ua-card-head">
+                <span class="muted">Key+URL GPT 中转站自定义 Headers（一键复制）</span>
+                <button type="button" id="btn-copy-ua-headers" class="btn btn-primary btn-xs">复制 Headers JSON</button>
+              </div>
+              <pre id="ua-headers-snippet" class="ua-pre"></pre>
+            </div>
+          </div>
+
+          <div class="ua-card">
+            <div class="ua-card-head">
+              <h3>真实请求 UA 实时采集代理（可选）</h3>
+              <span class="badge" id="sniffer-badge">未启动</span>
+            </div>
+            <p class="muted ua-desc">
+              启动后在本地监听透明转发端口（默认 <code>127.0.0.1:3500</code> → Magpie <code>127.0.0.1:3425</code>）。
+              把客户端临时指向此端口，即可实时采集真实 HTTP 请求的 <code>User-Agent</code> / <code>originator</code> / <code>x-codex-*</code>，并可按需将第三方 UA 改写为真实 Codex UA。
+            </p>
+            <div class="form-grid">
+              <label class="field">
+                <span>监听端口</span>
+                <input type="number" id="sniffer-port" class="input" value="3500" min="1024" max="65535">
+              </label>
+              <label class="field">
+                <span>上游 Magpie 地址</span>
+                <input type="text" id="sniffer-upstream" class="input" value="http://127.0.0.1:3425">
+              </label>
+            </div>
+            <div class="toolbar-row" style="margin-top:10px;">
+              <select id="sniffer-mode" class="select flex-1">
+                <option value="observe">仅采集观测（不改写 UA）</option>
+                <option value="rewrite-cli">非 Codex 客户端改写为本机 Codex CLI UA</option>
+                <option value="rewrite-desktop">非 Codex 客户端改写为 Codex Desktop UA</option>
+                <option value="rewrite-captured">改写为最近采集到的真实 Codex UA</option>
+              </select>
+              <button type="button" id="btn-sniffer-start" class="btn btn-primary btn-sm">启动采集代理</button>
+              <button type="button" id="btn-sniffer-stop" class="btn btn-ghost btn-sm hidden">停止</button>
+            </div>
+            <div id="ua-captured-codex" class="ua-captured-box hidden"></div>
+          </div>
+        </div>
+
+        <div class="ua-card" style="margin-top:12px;">
+          <div class="ua-card-head">
+            <h3>已采集的真实请求 UA 明细</h3>
+            <button type="button" id="btn-clear-ua" class="btn btn-ghost btn-xs">清空采集记录</button>
+          </div>
+          <div id="ua-records-list" class="ua-records-list">
+            <div class="empty-state">尚未采集到真实请求 UA。启动上方本地采集代理并将任意客户端（如 Codex / Claude Code / OpenCode）指向采集端口即可实时查看。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── TAB 4: TEST BENCH ───────────────────────────────────────────────── -->
+    <section id="view-bench" class="view">
+      <div class="bench-toolbar">
+        <div class="bench-controls">
+          <select id="bench-scope" class="select">
+            <option value="system">作用域：system</option>
+            <option value="user">作用域：user</option>
+            <option value="assistant">作用域：assistant</option>
+            <option value="tool_result">作用域：tool_result</option>
+          </select>
+          <input type="text" id="bench-agent" class="input input-sm" placeholder="模拟客户端（如 claude-code / antigravity）">
+          <button type="button" id="btn-run-bench" class="btn btn-primary btn-sm">运行试扫</button>
+        </div>
+        <div class="bench-samples">
+          <span class="muted">快速样例：</span>
+          <button type="button" class="btn btn-ghost btn-sm" data-sample="claude">Claude Code</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-sample="agy">Antigravity (agy)</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-sample="codex">原生 Codex (直通)</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-sample="multi">多客户端混合</button>
+        </div>
+      </div>
+
+      <div class="bench-grid">
+        <div class="bench-panel">
+          <div class="panel-head">
+            <span>输入待测试提示词</span>
+            <span class="muted">不会写入监控日志</span>
+          </div>
+          <textarea id="bench-input" class="textarea mono bench-ta" placeholder="在此粘贴任意系统提示词或消息文本…"></textarea>
+        </div>
+        <div class="bench-panel">
+          <div class="panel-head">
+            <span>试扫结果与 Diff 预览</span>
+            <div class="panel-head-right">
+              <span id="bench-summary" class="muted"></span>
+              <button type="button" id="btn-copy-bench" class="btn btn-ghost btn-xs hidden">复制适配后</button>
+            </div>
+          </div>
+          <div id="bench-hits" class="bench-hits"></div>
+          <div id="bench-diff" class="bench-diff">
+            <div class="empty-state">点击「运行试扫」或选择右上角样例，预览第三方提示词如何温和对齐为 Codex CLI。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ── Modal Rule Editor ─────────────────────────────────────────────────── -->
+  <div id="rule-modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="editor-title">
+      <div class="modal-head">
+        <h3 id="editor-title">新建自定义规则</h3>
+        <button type="button" id="btn-close-editor" class="btn btn-ghost btn-xs">关闭</button>
+      </div>
+      <form id="rule-form" class="rule-form">
+        <input type="hidden" id="rf-id">
+        <div class="form-grid">
+          <label class="field">
+            <span>规则名称</span>
+            <input type="text" id="rf-name" class="input" required placeholder="例如：替换自定义客户端名称 → Codex">
+          </label>
+          <label class="field">
+            <span>所属分组</span>
+            <select id="rf-group" class="select"></select>
+          </label>
+          <label class="field">
+            <span>匹配模式</span>
+            <select id="rf-mode" class="select">
+              <option value="phrase">短语（自动容错换行与零宽字符）</option>
+              <option value="literal">精确字面量</option>
+              <option value="regex">正则表达式（支持 $1 捕获组）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>正则标志 (Flags)</span>
+            <input type="text" id="rf-flags" class="input" value="gi" placeholder="gi">
+          </label>
+        </div>
+        <label class="field">
+          <span>匹配内容 (Pattern)</span>
+          <textarea id="rf-pattern" class="textarea mono" rows="3" required placeholder="要匹配的关键词、短语或正则表达式"></textarea>
+        </label>
+        <label class="field">
+          <span>替换为 (Replacement，留空表示直接删除)</span>
+          <textarea id="rf-replacement" class="textarea mono" rows="2" placeholder="替换后的文本（如 Codex CLI）"></textarea>
+        </label>
+        <div class="form-grid">
+          <div class="field">
+            <span>生效作用域</span>
+            <div class="checkbox-row">
+              <label class="check-label"><input type="checkbox" name="rf-scope" value="system" checked><span>system</span></label>
+              <label class="check-label"><input type="checkbox" name="rf-scope" value="user"><span>user</span></label>
+              <label class="check-label"><input type="checkbox" name="rf-scope" value="assistant"><span>assistant</span></label>
+              <label class="check-label"><input type="checkbox" name="rf-scope" value="tool_result"><span>tool_result</span></label>
+            </div>
+          </div>
+          <label class="field">
+            <span>限定客户端（可选，逗号分隔，留空表示全部）</span>
+            <input type="text" id="rf-agents" class="input" placeholder="claude-code, antigravity">
+          </label>
+        </div>
+        <div class="checkbox-row">
+          <label class="check-label"><input type="checkbox" id="rf-preserve-code" checked><span>保护代码块与 URL</span></label>
+          <label class="check-label"><input type="checkbox" id="rf-ignore-invisible" checked><span>忽略隐形/零宽字符</span></label>
+          <label class="check-label"><input type="checkbox" id="rf-enabled" checked><span>立即启用</span></label>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="btn-cancel-editor" class="btn btn-ghost">取消</button>
+          <button type="submit" class="btn btn-primary">保存规则</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</body>
+</html>

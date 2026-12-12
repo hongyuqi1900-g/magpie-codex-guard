@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex Guard</title>
+  <script src="_magpie/bridge.js"></script>
+  <script src="boot.js" defer></script>
+  <style>
+    body {
+      margin: 0;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      font: 14px/1.5 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--magpie-fg, #94a3b8);
+      background: var(--magpie-bg, transparent);
+    }
+    .boot { text-align: center; opacity: 0.9; }
+    .boot img { width: 44px; height: 44px; animation: pulse 1.4s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: 0.45; transform: scale(0.94); } }
+    @media (prefers-reduced-motion: reduce) { .boot img { animation: none; } }
+  </style>
+</head>
+<body>
+  <div class="boot">
+    <img src="icon.svg" alt="Codex Guard">
+    <p id="msg">Opening Codex Guard…</p>
+  </div>
+</body>
+</html>
